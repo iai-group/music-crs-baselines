@@ -1,0 +1,33 @@
+lm_type: "meta-llama/Llama-3.2-1B-Instruct"
+retrieval_type: "splade"
+test_dataset_name: "talkpl-ai/TalkPlayData-Challenge-Dataset"
+item_db_name: "talkpl-ai/TalkPlayData-Challenge-Track-Metadata"
+user_db_name: "talkpl-ai/TalkPlayData-Challenge-User-Metadata"
+track_split_types:
+  - "all_tracks"
+user_split_types:
+  - "all_users"
+corpus_types:
+  - "track_name"
+  - "artist_name"
+  - "album_name"
+  - "release_date"
+cache_dir: "./cache"
+device: "cuda"
+attn_implementation: "sdpa"
+
+# --- second-stage reranking over the first-stage pool ---
+rerank_pool: 100
+final_topk: 20
+reranker:
+  type: "fusion"
+  fusion: "weighted_sum"          # or "rrf"
+  rrf_k: 60
+  embeddings_dataset: "talkpl-ai/TalkPlayData-Challenge-Track-Embeddings"
+  user_embeddings_dataset: "talkpl-ai/TalkPlayData-Challenge-User-Embeddings"
+  signals:
+    - {name: "lexical",        kind: "lexical",     weight: 1.0}
+    - {name: "qwen3_lyrics",   kind: "dense_text",  field: "lyrics-qwen3_embedding_0.6b",   model: "Qwen/Qwen3-Embedding-0.6B", weight: 1.0}
+    - {name: "qwen3_metadata", kind: "dense_text",  field: "metadata-qwen3_embedding_0.6b", model: "Qwen/Qwen3-Embedding-0.6B", weight: 1.0}
+    - {name: "clap_audio",     kind: "audio_text",  field: "audio-laion_clap",              model: "laion/clap-htsat-unfused",  weight: 0.5}
+    - {name: "cf_bpr",         kind: "cf",          field: "cf-bpr",                                                            weight: 0.5}

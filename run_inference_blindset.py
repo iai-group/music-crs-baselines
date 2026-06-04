@@ -70,6 +70,7 @@ def main(args):
     print("Removing cache directory for preventing memory issues...")
     os.system("rm -rf cache")
     config = OmegaConf.load(f"config/{args.tid}.yaml")
+    reranker_cfg = OmegaConf.to_container(config.reranker, resolve=True) if config.get("reranker") else None
     music_crs = load_crs_baseline(
         lm_type=config.lm_type,
         retrieval_type=config.retrieval_type,
@@ -81,7 +82,10 @@ def main(args):
         cache_dir=config.cache_dir,
         device=config.device,
         attn_implementation=config.attn_implementation,
-        dtype=torch.bfloat16
+        dtype=torch.bfloat16,
+        reranker=reranker_cfg,
+        rerank_pool=config.get("rerank_pool", 100),
+        final_topk=config.get("final_topk", 20),
     )
     db = load_dataset(config.test_dataset_name, split="test")
     # Prepare all batch data at once

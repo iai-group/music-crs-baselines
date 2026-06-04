@@ -5,6 +5,7 @@ from mcrs.db_item import MusicCatalogDB
 from mcrs.db_user import UserProfileDB
 from mcrs.lm_modules import load_lm_module
 from mcrs.retrieval_modules import load_retrieval_module
+from mcrs.rerank_modules import load_reranker
 
 # When False, the LLM is never loaded and explanations are replaced by a
 # placeholder string. Retrieval (and therefore all retrieval metrics) is
@@ -45,6 +46,9 @@ class CRS_BASELINE:
         device="cuda",
         attn_implementation="eager",
         dtype=torch.bfloat16,
+        reranker=None,
+        rerank_pool=100,
+        final_topk=20,
     ):
         """Initialize the CRS baseline components.
 
@@ -72,6 +76,12 @@ class CRS_BASELINE:
         self.attn_implementation = attn_implementation
         self.lm = load_lm_module(self.lm_type, self.device, self.attn_implementation, self.dtype) if GENERATE_EXPLANATIONS else None
         self.retrieval = load_retrieval_module(self.retrieval_type, self.item_db_name, self.track_split_types, self.corpus_types, self.cache_dir)
+        # optional second-stage reranker over a larger first-stage pool
+        if reranker is not None and "track_split_types" not in reranker:
+            reranker = {**reranker, "track_split_types": list(self.track_split_types)}
+        self.reranker = load_reranker(reranker, cache_dir=self.cache_dir, device=self.device)
+        self.final_topk = final_topk
+        self.first_stage_topk = rerank_pool if self.reranker is not None else final_topk
         self.item_db = MusicCatalogDB(self.item_db_name, self.track_split_types, self.corpus_types)
         self.user_db = UserProfileDB(self.user_db_name, self.user_split_types)
         self.prompts_dir = os.path.join(os.path.dirname(__file__), "system_prompts")
@@ -123,7 +133,12 @@ class CRS_BASELINE:
         system_prompt = self._get_system_prompt(user_id)
         # stage1. retrieval
         retrieval_input = "\n".join([f"{conversation['role']}: {conversation['content']}" for conversation in self.session_memory])
-        retrieval_items = self.retrieval.text_to_item_retrieval(retrieval_input, topk=20)
+        retrieval_items = self.retrieval.text_to_item_retrieval(retrieval_input, topk=self.first_stage_topk)
+        # stage1b. optional second-stage reranking
+        if self.reranker is not None:
+            retrieval_items = self.reranker.batch_rerank([retrieval_input], [retrieval_items], [user_id], topk=self.final_topk)[0]
+        else:
+            retrieval_items = retrieval_items[:self.final_topk]
         recommend_item = self.item_db.id_to_metadata(retrieval_items[0])
         # stage2. response generation
         if GENERATE_EXPLANATIONS:
@@ -169,12 +184,19 @@ class CRS_BASELINE:
             retrieval_inputs.append(retrieval_input)
             session_memories.append(session_memory)
 
-        # Stage 1: Batch retrieval
+        # Stage 1: Batch retrieval (larger pool when a reranker is active)
         if hasattr(self.retrieval, 'batch_text_to_item_retrieval'):
-            batch_retrieval_items = self.retrieval.batch_text_to_item_retrieval(retrieval_inputs, topk=20)
+            batch_retrieval_items = self.retrieval.batch_text_to_item_retrieval(retrieval_inputs, topk=self.first_stage_topk)
         else:
             # Fallback to sequential retrieval if batch method not available
-            batch_retrieval_items = [self.retrieval.text_to_item_retrieval(inp, topk=20) for inp in retrieval_inputs]
+            batch_retrieval_items = [self.retrieval.text_to_item_retrieval(inp, topk=self.first_stage_topk) for inp in retrieval_inputs]
+
+        # Stage 1b: optional second-stage reranking, else truncate to final_topk
+        if self.reranker is not None:
+            batch_user_ids = [data.get('user_id') for data in batch_data]
+            batch_retrieval_items = self.reranker.batch_rerank(retrieval_inputs, batch_retrieval_items, batch_user_ids, topk=self.final_topk)
+        else:
+            batch_retrieval_items = [items[:self.final_topk] for items in batch_retrieval_items]
 
         recommend_items = [self.item_db.id_to_metadata(items[0]) for items in batch_retrieval_items]
 
