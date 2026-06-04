@@ -6,6 +6,12 @@ from mcrs.db_user import UserProfileDB
 from mcrs.lm_modules import load_lm_module
 from mcrs.retrieval_modules import load_retrieval_module
 
+# When False, the LLM is never loaded and explanations are replaced by a
+# placeholder string. Retrieval (and therefore all retrieval metrics) is
+# unaffected. Set to True to enable real LLM-based response generation.
+GENERATE_EXPLANATIONS = False
+EXPLANATION_PLACEHOLDER = "[EXPLANATION]"
+
 class CRS_BASELINE:
     """
     Conversational Recommender System (CRS) baseline that wires together an LLM module and an item retrieval module over a music catalog and user profiles.
@@ -64,7 +70,7 @@ class CRS_BASELINE:
         self.device = device
         self.dtype = dtype
         self.attn_implementation = attn_implementation
-        self.lm = load_lm_module(self.lm_type, self.device, self.attn_implementation, self.dtype)
+        self.lm = load_lm_module(self.lm_type, self.device, self.attn_implementation, self.dtype) if GENERATE_EXPLANATIONS else None
         self.retrieval = load_retrieval_module(self.retrieval_type, self.item_db_name, self.track_split_types, self.corpus_types, self.cache_dir)
         self.item_db = MusicCatalogDB(self.item_db_name, self.track_split_types, self.corpus_types)
         self.user_db = UserProfileDB(self.user_db_name, self.user_split_types)
@@ -120,7 +126,10 @@ class CRS_BASELINE:
         retrieval_items = self.retrieval.text_to_item_retrieval(retrieval_input, topk=20)
         recommend_item = self.item_db.id_to_metadata(retrieval_items[0])
         # stage2. response generation
-        response = self.lm.response_generation(system_prompt, self.session_memory, recommend_item)
+        if GENERATE_EXPLANATIONS:
+            response = self.lm.response_generation(system_prompt, self.session_memory, recommend_item)
+        else:
+            response = EXPLANATION_PLACEHOLDER
         return {
             "user_id": user_id,
             "user_query": user_query,
@@ -170,7 +179,9 @@ class CRS_BASELINE:
         recommend_items = [self.item_db.id_to_metadata(items[0]) for items in batch_retrieval_items]
 
         # Stage 2: Batch response generation
-        if hasattr(self.lm, 'batch_response_generation'):
+        if not GENERATE_EXPLANATIONS:
+            responses = [EXPLANATION_PLACEHOLDER] * len(batch_data)
+        elif hasattr(self.lm, 'batch_response_generation'):
             responses = self.lm.batch_response_generation(sys_prompts, session_memories, recommend_items)
         else:
             # Fallback to sequential generation if batch method not available

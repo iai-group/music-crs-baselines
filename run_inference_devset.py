@@ -84,6 +84,9 @@ def main(args):
         dtype=torch.bfloat16
     )
     db = load_dataset(config.test_dataset_name, split="test")
+    if args.limit is not None:
+        db = db.select(range(min(args.limit, len(db))))
+        print(f"Limiting inference to first {len(db)} sessions.")
     # Prepare all batch data at once
     batch_data, metadata = [], []
     for item in db:
@@ -133,6 +136,12 @@ if __name__ == "__main__":
         type=int,
         default=16,
         help="Number of queries to process in parallel. Reduce if encountering GPU memory issues."
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="If set, only run inference on the first N sessions (useful for smoke tests)."
     )
     parser.add_argument(
         "--save_path",
