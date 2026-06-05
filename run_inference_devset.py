@@ -6,7 +6,10 @@ import os
 import json
 import torch
 import argparse
-from mcrs import load_crs_baseline
+from mcrs import (
+    load_crs_baseline,
+    load_crs_challenger
+)
 from datasets import load_dataset
 from tqdm import tqdm
 from typing import List, Dict, Any, Tuple
@@ -70,7 +73,10 @@ def main(args):
     print("Removing cache directory for preventing memory issues...")
     os.system("rm -rf cache")
     config = OmegaConf.load(f"config/{args.tid}.yaml")
-    music_crs = load_crs_baseline(
+
+    _load_mode = load_crs_challenger if config.retrieval_type == "challenger" else load_crs_baseline
+
+    music_crs = _load_mode(
         lm_type=config.lm_type,
         retrieval_type=config.retrieval_type,
         item_db_name=config.item_db_name,
@@ -139,6 +145,12 @@ if __name__ == "__main__":
         type=str,
         default="./exp/inference",
         help="Base directory for saving results (currently not used, results saved to exp/inference/)"
+    )
+    parser.add_argument(
+        "--use_challenger",
+        action="store_true",
+        default=False,
+        help="Use challenger model instead of baseline"
     )
     args = parser.parse_args()
     main(args)

@@ -1,0 +1,3 @@
+[submodule "submodule/evaluator"]
+	path = submodule/evaluator
+	url = git@github.com:nlp4musa/music-crs-evaluator.git
